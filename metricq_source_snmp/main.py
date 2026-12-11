@@ -1,5 +1,6 @@
 #!/usr/bin/python
 import asyncio
+import inspect
 import logging.handlers
 import multiprocessing as mp
 import os
@@ -74,7 +75,10 @@ async def get_one(
     objs = [ObjectType(ObjectIdentity(obj_id)) for obj_id in objects.keys()]
 
     try:
-        result: Awaitable[tuple[str, str, int, Sequence[Any]]] = await getCmd(
+        result: (
+            tuple[str, str, int, Sequence[Any]]
+            | Awaitable[tuple[str, str, int, Sequence[Any]]]
+        ) = await getCmd(
             snmp_engine,
             CommunityData(community),
             UdpTransportTarget(host, timeout=1.0, retries=3),
@@ -82,9 +86,13 @@ async def get_one(
             *objs,
         )
 
-        # yes, the duplicate await is intentional. For some reason, the getCmd
-        # returns future. Hence we need another await to get the actual result.
-        errorIndication, errorStatus, errorIndex, varBinds = await result
+        # Depending on the version of pysnmp-lextudio, getCmd resolves to the response
+        # tuple right away or to a future of it that needs another await.  Newer versions
+        # (6.x) do the former, and awaiting the tuple raises a TypeError, which used to
+        # turn every value into NaN.
+        if inspect.isawaitable(result):
+            result = await result
+        errorIndication, errorStatus, errorIndex, varBinds = result
 
         ts = metricq.Timestamp.now()
 
